@@ -1,0 +1,40 @@
+name: macOS Verify & Package
+
+on:
+  push:
+    branches:
+      - main
+      - 'feat/**'
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  macos-verify:
+    runs-on: macos-15
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Run install script test suite
+        run: bash scripts/test_local_install.sh
+
+      - name: Run SwiftPM unit tests
+        working-directory: helper/CodexTouchBarHelper
+        run: swift test
+
+      - name: Run MultiHarnessCore checks
+        run: ./scripts/test_multi_harness_core.sh
+
+      - name: Run TouchBarUI checks
+        run: ./scripts/test_touchbar_ui.sh
+
+      - name: Build & package universal release
+        run: ./scripts/package_release.sh --arch universal
+
+      - name: Upload universal archive
+        uses: actions/upload-artifact@v4
+        with:
+          name: AgentBar-universal-macos
+          path: |
+            dist/CodexTouchBarUsage-*.zip
+            dist/CodexTouchBarUsage-*.sha256
