@@ -1400,5 +1400,33 @@ extension MultiHarnessCoreHarness {
         let remaining = panel.menuBarQuotaSummary(mode: .remaining)
         precondition(remaining?.text == "AGY 63%·5%" && remaining?.isCritical == true && remaining?.isStale == true)
         precondition(panel.menuBarQuotaSummary(mode: .used)?.text == "AGY 37%·95%")
+
+        // Hold-Option config round-trip, clamping, and conflict-free state machine checks.
+        let optURL = root.appendingPathComponent("hold-option/config.json")
+        try write(["futureOption": true, "refreshIntervalSeconds": 50], to: optURL)
+        var optConfig = HarnessConfig.load(from: optURL, environment: [:])
+        precondition(optConfig.touchBarDisplayMode == .auto && optConfig.optionHoldDelayMs == 220)
+        optConfig.touchBarDisplayMode = .holdOption
+        optConfig.optionHoldDelayMs = 2000
+        try optConfig.save(to: optURL)
+        let optSaved = HarnessConfig.load(from: optURL, environment: [:])
+        precondition(optSaved.touchBarDisplayMode == .holdOption && optSaved.optionHoldDelayMs == 1000)
+        precondition(HarnessConfig(optionHoldDelayMs: -10).optionHoldDelayMs == 0)
+        let optRaw = try JSONSerialization.jsonObject(with: Data(contentsOf: optURL)) as! JSONObject
+        precondition(optRaw["futureOption"] as? Bool == true)
+
+        var machine = OptionHoldStateMachine()
+        precondition(machine.flagsChanged(.function) == .none && machine.state == .idle)
+        precondition(machine.flagsChanged([.function, .option]) == .none && machine.state == .suppressed)
+        precondition(machine.flagsChanged(.option) == .none && machine.state == .suppressed)
+        precondition(machine.flagsChanged([]) == .none && machine.state == .idle)
+        precondition(machine.flagsChanged(.option) == .scheduleReveal && machine.state == .pending)
+        precondition(machine.holdTimerFired() && machine.isRevealed)
+        precondition(machine.flagsChanged([.option, .command]) == .dismissImmediately && machine.state == .suppressed)
+        precondition(machine.flagsChanged(.option) == .none && machine.state == .suppressed)
+        precondition(machine.flagsChanged([]) == .none && machine.state == .idle)
+        precondition(machine.flagsChanged(.option) == .scheduleReveal)
+        precondition(machine.interruptedByKeyOrPointer() == .cancelPending && machine.state == .suppressed)
+        precondition(machine.systemInterrupted() == .none && machine.state == .idle)
     }
 }

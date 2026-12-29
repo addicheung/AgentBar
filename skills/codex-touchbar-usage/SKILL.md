@@ -21,19 +21,24 @@ Use this skill when the user wants to install, configure, test, modify, or troub
 - **Event-Driven UI & Controls**:
   - Foreground switching uses `NSWorkspace.didActivateApplicationNotification`; hides and restores the macOS Control Strip on leave with zero polling while hidden.
   - Single native AppKit `UnifiedTouchBarView` with tap-to-expand 5-column detail mode.
-  - `MenuBarController` provides Auto-Follow / Lock Harness / Refresh Now / Accessibility Settings / Open Logs / Quit.
-  - Optional config file at `~/.codex/touchbar-usage/config.json` (`enabledHarnesses`, `refreshIntervalSeconds` 10–300, `customAppMatchers`).
+  - `MenuBarController` provides Auto-Follow / Lock Harness / Touch Bar mode (`auto` vs. `holdOption`) / Refresh Now / Input Monitoring & Accessibility Settings / Open Logs / Quit.
+  - Optional config file at `~/.codex/touchbar-usage/config.json` (`enabledHarnesses`, `refreshIntervalSeconds` 10–300, `customAppMatchers`, `touchBarDisplayMode`: `"auto"` | `"holdOption"`, `optionHoldDelayMs`: 0–1000, default `220`). Hold-Option mode uses passive read-only monitors so `Fn` F-keys, `⌘`/`⌃`/`⇧` combos, `⌥+key`, `⌥+Click`, and `⌥+Scroll` are never intercepted or overridden (grant Input Monitoring or Accessibility for full global `⌥+key` suppression).
   - Codex reset-card drop triggers ~8 s short follow-up checks for up to 3 min without ever fabricating `100%`.
 
 ## Common Commands
 
-Build, install, start, or uninstall:
+Build, install, verify, start, or uninstall:
 
 ```bash
-./scripts/build_touchbar_helper.sh
-./scripts/install_touchbar_helper.sh
-./scripts/start_touchbar_helper.sh
-./scripts/uninstall_touchbar_helper.sh
+./install.sh                                      # Build, sign, install, start, and verify (supports --app-dir, --arch, --hold-option, --touchbar-mode, --sign-identity, --no-launch-agent, --no-start, --verify-only)
+./install.sh --hold-option                        # Install with Hold-Option (⌥) Touch Bar mode enabled
+./install.sh --verify-only                        # Read-only 4-layer verification without rebuilding
+./scripts/verify_touchbar_helper.sh               # Standalone verifier (supports --app-dir, --no-launch-agent, --allow-stopped)
+./scripts/build_touchbar_helper.sh                # Supports --app-dir, --arch native|arm64|x86_64|universal, --sign-identity, --no-sign
+./scripts/install_touchbar_helper.sh              # Same flags as ./install.sh
+./scripts/start_touchbar_helper.sh                # Auto-detects custom path from LaunchAgent plist
+./uninstall.sh                                    # Wrapper for ./scripts/uninstall_touchbar_helper.sh (supports --app-dir)
+./scripts/package_release.sh --arch universal     # Build zip + .sha256 for arm64, x86_64, or universal
 ```
 
 Diagnostic CLI (uses isolated scratch cache directories):

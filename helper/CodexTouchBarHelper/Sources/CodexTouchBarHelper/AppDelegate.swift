@@ -20,7 +20,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             onOpenLogsFolder: { [weak self] in self?.coordinator?.openLogsFolder() },
             onQuit: { [weak self] in self?.coordinator?.quit() },
             onToggleMenuBarQuota: { [weak self] in self?.coordinator?.setShowMenuBarQuota($0) },
-            onSelectMenuBarQuotaMode: { [weak self] in self?.coordinator?.setMenuBarQuotaMode($0) }
+            onSelectMenuBarQuotaMode: { [weak self] in self?.coordinator?.setMenuBarQuotaMode($0) },
+            onSelectTouchBarDisplayMode: { [weak self] in self?.coordinator?.setTouchBarDisplayMode($0) },
+            onOpenInputMonitoringSettings: { [weak self] in self?.coordinator?.openInputMonitoringSettings() }
         )
         let coordinator = HarnessCoordinator(
             config: HarnessConfig.load(), configuration: configuration,

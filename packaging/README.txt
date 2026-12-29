@@ -1,4 +1,4 @@
-AgentBar v0.6.0 (formerly Codex Touch Bar Usage · Apple Silicon)
+AgentBar v0.6.0 (formerly Codex Touch Bar Usage · Apple Silicon & Intel)
 
 Native MacBook Pro Touch Bar quota, reset-card, and token monitor for 6 AI
 coding agent harnesses:
@@ -10,6 +10,7 @@ coding agent harnesses:
   - ZCode (live pre-send model following via read-only Accessibility)
 
 Highlights:
+  - Supports Apple Silicon (arm64), Intel (x86_64), and universal builds.
   - Auto-switches Touch Bar panels on foreground focus; restores the macOS
     Control Strip when you switch away (zero background polling while hidden).
   - Universal Harness x Subscription routing: switching models inside a
@@ -21,12 +22,15 @@ Highlights:
 
 Install:
   ./install.sh
+  ./install.sh --app-dir ~/Applications/CodexTouchBarHelper.app
+  ./install.sh --no-launch-agent
+  ./install.sh --no-start
 
 Uninstall:
   ./uninstall.sh
 
 Installed paths:
-  Helper app:   ~/Applications/CodexTouchBarHelper.app
+  Helper app:   ~/Applications/CodexTouchBarHelper.app (or custom --app-dir)
   LaunchAgent:  ~/Library/LaunchAgents/com.local.codex-touchbar-helper.plist
   Config/Logs:  ~/.codex/touchbar-usage/
 

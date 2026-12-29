@@ -8,6 +8,8 @@ public enum MenuBarQuotaMode: String, Codable, Equatable {
 public struct HarnessConfig {
     public var showMenuBarQuota: Bool
     public var menuBarQuotaMode: MenuBarQuotaMode
+    public var touchBarDisplayMode: TouchBarDisplayMode
+    public var optionHoldDelayMs: Int
     private var persistedMatchers: [HarnessID: [String]]
     public let enabledHarnesses: [HarnessID]
     public let refreshIntervalSeconds: TimeInterval
@@ -16,9 +18,13 @@ public struct HarnessConfig {
     public init(enabledHarnesses: [HarnessID] = HarnessID.allCases,
                 refreshIntervalSeconds: TimeInterval = 30,
                 customAppMatchers: [HarnessID: [String]] = [:],
-                showMenuBarQuota: Bool = true, menuBarQuotaMode: MenuBarQuotaMode = .remaining) {
+                showMenuBarQuota: Bool = true, menuBarQuotaMode: MenuBarQuotaMode = .remaining,
+                touchBarDisplayMode: TouchBarDisplayMode = .auto,
+                optionHoldDelayMs: Int = 220) {
         self.showMenuBarQuota = showMenuBarQuota
         self.menuBarQuotaMode = menuBarQuotaMode
+        self.touchBarDisplayMode = touchBarDisplayMode
+        self.optionHoldDelayMs = min(1000, max(0, optionHoldDelayMs))
         self.persistedMatchers = customAppMatchers
         self.enabledHarnesses = enabledHarnesses
         self.refreshIntervalSeconds = refreshIntervalSeconds.isFinite ? min(300, max(10, refreshIntervalSeconds)) : 30
@@ -28,6 +34,8 @@ public struct HarnessConfig {
     private struct FileConfig: Decodable {
         let showMenuBarQuota: Bool?
         let menuBarQuotaMode: MenuBarQuotaMode?
+        let touchBarDisplayMode: TouchBarDisplayMode?
+        let optionHoldDelayMs: Int?
         let enabledHarnesses: [HarnessID]?
         let refreshIntervalSeconds: TimeInterval?
         let customAppMatchers: Matchers?
@@ -67,7 +75,9 @@ public struct HarnessConfig {
         }
         var config = Self(enabledHarnesses: file?.enabledHarnesses ?? HarnessID.allCases,
                     refreshIntervalSeconds: file?.refreshIntervalSeconds ?? 30, customAppMatchers: matchers,
-                    showMenuBarQuota: file?.showMenuBarQuota ?? true, menuBarQuotaMode: file?.menuBarQuotaMode ?? .remaining)
+                    showMenuBarQuota: file?.showMenuBarQuota ?? true, menuBarQuotaMode: file?.menuBarQuotaMode ?? .remaining,
+                    touchBarDisplayMode: file?.touchBarDisplayMode ?? .auto,
+                    optionHoldDelayMs: file?.optionHoldDelayMs ?? 220)
         config.persistedMatchers = persistedMatchers
         return config
     }
@@ -95,6 +105,8 @@ public struct HarnessConfig {
         file["refreshIntervalSeconds"] = refreshIntervalSeconds
         file["showMenuBarQuota"] = showMenuBarQuota
         file["menuBarQuotaMode"] = menuBarQuotaMode.rawValue
+        file["touchBarDisplayMode"] = touchBarDisplayMode.rawValue
+        file["optionHoldDelayMs"] = min(1000, max(0, optionHoldDelayMs))
         try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
         try JSONSerialization.data(withJSONObject: file).write(to: url, options: .atomic)
     }

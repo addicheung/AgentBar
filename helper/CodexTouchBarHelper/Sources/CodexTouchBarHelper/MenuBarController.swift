@@ -15,6 +15,8 @@ struct MenuBarStatus: Equatable {
     let harnessHealth: [HarnessID: MenuBarHarnessEntry]
     let showMenuBarQuota: Bool
     let menuBarQuotaMode: MenuBarQuotaMode
+    let touchBarDisplayMode: TouchBarDisplayMode
+    let inputMonitoringTrusted: Bool
 
     init(
         activeFrontmost: HarnessID?,
@@ -23,7 +25,9 @@ struct MenuBarStatus: Equatable {
         accessibilityTrusted: Bool,
         harnessHealth: [HarnessID: MenuBarHarnessEntry],
         showMenuBarQuota: Bool = true,
-        menuBarQuotaMode: MenuBarQuotaMode = .remaining
+        menuBarQuotaMode: MenuBarQuotaMode = .remaining,
+        touchBarDisplayMode: TouchBarDisplayMode = .auto,
+        inputMonitoringTrusted: Bool = true
     ) {
         self.activeFrontmost = activeFrontmost
         self.lockedHarness = lockedHarness
@@ -32,6 +36,8 @@ struct MenuBarStatus: Equatable {
         self.harnessHealth = harnessHealth
         self.showMenuBarQuota = showMenuBarQuota
         self.menuBarQuotaMode = menuBarQuotaMode
+        self.touchBarDisplayMode = touchBarDisplayMode
+        self.inputMonitoringTrusted = inputMonitoringTrusted
     }
 }
 
@@ -44,6 +50,8 @@ final class MenuBarController: NSObject, NSMenuDelegate {
     private let onQuit: () -> Void
     private let onToggleMenuBarQuota: (Bool) -> Void
     private let onSelectMenuBarQuotaMode: (MenuBarQuotaMode) -> Void
+    private let onSelectTouchBarDisplayMode: (TouchBarDisplayMode) -> Void
+    private let onOpenInputMonitoringSettings: () -> Void
 
     private var statusItem: NSStatusItem?
     private let menu = NSMenu()
@@ -62,7 +70,9 @@ final class MenuBarController: NSObject, NSMenuDelegate {
         onOpenLogsFolder: @escaping () -> Void,
         onQuit: @escaping () -> Void,
         onToggleMenuBarQuota: @escaping (Bool) -> Void = { _ in },
-        onSelectMenuBarQuotaMode: @escaping (MenuBarQuotaMode) -> Void = { _ in }
+        onSelectMenuBarQuotaMode: @escaping (MenuBarQuotaMode) -> Void = { _ in },
+        onSelectTouchBarDisplayMode: @escaping (TouchBarDisplayMode) -> Void = { _ in },
+        onOpenInputMonitoringSettings: @escaping () -> Void = {}
     ) {
         self.onSelectLock = onSelectLock
         self.onRefreshNow = onRefreshNow
@@ -71,6 +81,8 @@ final class MenuBarController: NSObject, NSMenuDelegate {
         self.onQuit = onQuit
         self.onToggleMenuBarQuota = onToggleMenuBarQuota
         self.onSelectMenuBarQuotaMode = onSelectMenuBarQuotaMode
+        self.onSelectTouchBarDisplayMode = onSelectTouchBarDisplayMode
+        self.onOpenInputMonitoringSettings = onOpenInputMonitoringSettings
         super.init()
         menu.autoenablesItems = false
         menu.delegate = self
@@ -250,10 +262,47 @@ final class MenuBarController: NSObject, NSMenuDelegate {
 
         menu.addItem(.separator())
 
+        // 3b. Touch Bar Display Mode Controls
+        let autoModeItem = NSMenuItem(
+            title: "Touch Bar：自动跟随",
+            action: #selector(selectAutoTouchBarMode),
+            keyEquivalent: ""
+        )
+        autoModeItem.target = self
+        autoModeItem.state = currentStatus.touchBarDisplayMode == .auto ? .on : .off
+        menu.addItem(autoModeItem)
+
+        let holdOptionModeItem = NSMenuItem(
+            title: "Touch Bar：按住 Option (⌥) 显示",
+            action: #selector(selectHoldOptionTouchBarMode),
+            keyEquivalent: ""
+        )
+        holdOptionModeItem.target = self
+        holdOptionModeItem.state = currentStatus.touchBarDisplayMode == .holdOption ? .on : .off
+        menu.addItem(holdOptionModeItem)
+
+        menu.addItem(.separator())
+
         // 4. Actions & System Diagnostics
         let refreshItem = NSMenuItem(title: "立即刷新", action: #selector(triggerRefreshNow), keyEquivalent: "r")
         refreshItem.target = self
         menu.addItem(refreshItem)
+
+        if currentStatus.touchBarDisplayMode == .holdOption {
+            let inputTitle = currentStatus.inputMonitoringTrusted
+                ? "Option 键监听（输入监控）：已授权"
+                : "Option 键监听（输入监控）：未授权（点击授权）"
+            let inputItem = NSMenuItem(
+                title: inputTitle,
+                action: #selector(triggerInputMonitoringSettings),
+                keyEquivalent: ""
+            )
+            inputItem.target = self
+            inputItem.image = Self.makeDotImage(
+                color: currentStatus.inputMonitoringTrusted ? NSColor.systemGreen : NSColor.systemOrange
+            )
+            menu.addItem(inputItem)
+        }
 
         let axTitle = currentStatus.accessibilityTrusted
             ? "ZCode 选型秒切（辅助功能）：已授权"
@@ -301,8 +350,20 @@ final class MenuBarController: NSObject, NSMenuDelegate {
         onSelectMenuBarQuotaMode(.used)
     }
 
+    @objc private func selectAutoTouchBarMode() {
+        onSelectTouchBarDisplayMode(.auto)
+    }
+
+    @objc private func selectHoldOptionTouchBarMode() {
+        onSelectTouchBarDisplayMode(.holdOption)
+    }
+
     @objc private func triggerRefreshNow() {
         onRefreshNow()
+    }
+
+    @objc private func triggerInputMonitoringSettings() {
+        onOpenInputMonitoringSettings()
     }
 
     @objc private func triggerAccessibilitySettings() {
@@ -350,11 +411,12 @@ final class MenuBarController: NSObject, NSMenuDelegate {
         } else {
             modeText = "待机（自动跟随）"
         }
+        let suffix = status.touchBarDisplayMode == .holdOption ? " · 按住 Option 显示 Touch Bar" : ""
         if let model = status.displayedModel {
             let routeLabel = Self.panelRouteDetailLabel(for: model)
-            return "Touch Bar 用量 · \(modeText)\n\(routeLabel): \(model.summaryRow1) · \(model.summaryRow2)"
+            return "Touch Bar 用量 · \(modeText)\(suffix)\n\(routeLabel): \(model.summaryRow1) · \(model.summaryRow2)"
         }
-        return "Touch Bar 用量 · \(modeText)"
+        return "Touch Bar 用量 · \(modeText)\(suffix)"
     }
 
     private static func normalizedText(_ value: String?) -> String? {

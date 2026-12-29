@@ -65,7 +65,7 @@ final class TouchBarController: NSObject, NSTouchBarDelegate {
 
     // MARK: - Primary Unified v0.4.0 API
 
-    func show(model: TouchBarPanelModel, target next: ForegroundTarget? = nil) {
+    func show(model: TouchBarPanelModel, target next: ForegroundTarget? = nil, fadeDuration: TimeInterval? = nil) {
         let previousHarness = activeHarness
         activeHarness = model.harness
         target = next ?? ForegroundTarget(harness: model.harness)
@@ -75,7 +75,7 @@ final class TouchBarController: NSObject, NSTouchBarDelegate {
             unifiedView.setDetailsExpanded(false)
         }
         unifiedView.model = model
-        presentAndFadeIn()
+        presentAndFadeIn(fadeDuration: fadeDuration)
     }
 
     func update(model: TouchBarPanelModel) {
@@ -213,7 +213,7 @@ final class TouchBarController: NSObject, NSTouchBarDelegate {
         zcodeSnapshot.toPanelModel(lastKnownProvider: zcodeLastKnownProvider)
     }
 
-    private func presentAndFadeIn() {
+    private func presentAndFadeIn(fadeDuration: TimeInterval? = nil) {
         showWorkItem?.cancel()
         hideWorkItem?.cancel()
         animationGeneration += 1
@@ -230,20 +230,21 @@ final class TouchBarController: NSObject, NSTouchBarDelegate {
         }
 
         let expected = animationGeneration
+        let resolvedDuration = fadeDuration ?? fadeInDuration
         let work = DispatchWorkItem { [weak self] in
             Task { @MainActor [weak self] in
                 guard let self, self.animationGeneration == expected else { return }
-                self.fadeIn()
+                self.fadeIn(duration: resolvedDuration)
             }
         }
         showWorkItem = work
         DispatchQueue.main.async(execute: work)
     }
 
-    private func fadeIn() {
+    private func fadeIn(duration: TimeInterval) {
         guard isPresented else { return }
         let expected = animationGeneration
-        animateOpacity(to: 1, duration: fadeInDuration, timing: CAMediaTimingFunction(name: .easeOut)) { [weak self] in
+        animateOpacity(to: 1, duration: duration, timing: CAMediaTimingFunction(name: .easeOut)) { [weak self] in
             Task { @MainActor [weak self] in
                 guard let self, self.animationGeneration == expected else { return }
                 self.hostView.alphaValue = 1

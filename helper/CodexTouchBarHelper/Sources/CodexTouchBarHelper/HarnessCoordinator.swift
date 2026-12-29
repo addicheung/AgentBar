@@ -129,9 +129,30 @@ final class HarnessCoordinator {
     private lazy var modelMonitor = ZCodeModelMonitor { [weak self] selection in
         self?.selectionChanged(selection)
     }
+    private lazy var optionMonitor = OptionKeyTouchBarMonitor(
+        holdDelay: TimeInterval(config.optionHoldDelayMs) / 1000.0
+    ) { [weak self] active in
+        self?.optionPeekChanged(active)
+    }
     private var activeFrontmost: ForegroundTarget = .none
+    private var lastActiveHarness: HarnessID?
+    private var isOptionPeekActive = false
     private(set) var lockedHarness: HarnessID?
-    private var requestedHarness: HarnessID? { lockedHarness ?? activeFrontmost.harnessID }
+    private var requestedHarness: HarnessID? {
+        if let lockedHarness { return lockedHarness }
+        if let frontmost = activeFrontmost.harnessID { return frontmost }
+        if config.touchBarDisplayMode == .holdOption && isOptionPeekActive {
+            return lastActiveHarness ?? config.enabledHarnesses.first
+        }
+        return nil
+    }
+    private var shouldPresentTouchBar: Bool {
+        guard target != .none else { return false }
+        switch config.touchBarDisplayMode {
+        case .auto: return true
+        case .holdOption: return isOptionPeekActive
+        }
+    }
     private var isObservingZCode = false
     private var zcodeObservation = ZCodeRouteObservation()
     private var zcodeGraceTask: Task<Void, Never>?
@@ -208,11 +229,16 @@ final class HarnessCoordinator {
             }
         }
         frontmostMonitor.start()
+        if config.touchBarDisplayMode == .holdOption {
+            optionMonitor.start()
+        }
     }
 
     @discardableResult
     func stop() -> Task<Void, Never> {
         frontmostMonitor.stop()
+        optionMonitor.stop()
+        isOptionPeekActive = false
         antigravityPreload?.cancel()
         antigravityPreload = nil
         stopObservingZCode()
@@ -230,6 +256,7 @@ final class HarnessCoordinator {
 
     func selectLock(_ harness: HarnessID?) {
         if let harness, !config.enabledHarnesses.contains(harness) { return }
+        if let harness { lastActiveHarness = harness }
         lockedHarness = harness
         updateTarget()
     }
@@ -248,23 +275,48 @@ final class HarnessCoordinator {
     public func setShowMenuBarQuota(_ show: Bool) {
         var next = config
         next.showMenuBarQuota = show
-        saveMenuBarPreferences(next)
+        savePreferences(next)
     }
 
     public func setMenuBarQuotaMode(_ mode: MenuBarQuotaMode) {
         var next = config
         next.menuBarQuotaMode = mode
-        saveMenuBarPreferences(next)
+        savePreferences(next)
     }
 
-    private func saveMenuBarPreferences(_ next: HarnessConfig) {
+    public func setTouchBarDisplayMode(_ mode: TouchBarDisplayMode) {
+        var next = config
+        next.touchBarDisplayMode = mode
+        guard savePreferences(next) else { return }
+        if mode == .holdOption {
+            optionMonitor.updateHoldDelay(TimeInterval(config.optionHoldDelayMs) / 1000.0)
+            isOptionPeekActive = false
+            optionMonitor.start()
+            touchBarController.hideImmediately()
+            updateTarget()
+        } else {
+            optionMonitor.stop()
+            isOptionPeekActive = false
+            updateTarget()
+        }
+    }
+
+    @discardableResult
+    private func savePreferences(_ next: HarnessConfig) -> Bool {
         do {
             try next.save()
             config = next
             updateMenuBar()
+            return true
         } catch {
-            NSLog("AgentBar could not save Menu Bar quota preferences")
+            NSLog("AgentBar could not save preferences")
+            return false
         }
+    }
+
+    func openInputMonitoringSettings() {
+        let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_ListenEvent")!
+        NSWorkspace.shared.open(url)
     }
 
     func openAccessibilitySettings() {
@@ -279,8 +331,15 @@ final class HarnessCoordinator {
 
     func quit() { NSApp.terminate(nil) }
 
+    private func optionPeekChanged(_ active: Bool) {
+        guard config.touchBarDisplayMode == .holdOption, isOptionPeekActive != active else { return }
+        isOptionPeekActive = active
+        updateTarget()
+    }
+
     private func frontmostChanged(_ next: ForegroundTarget) {
         let alreadyShowingAntigravity = target == .antigravity
+        if let harness = next.harnessID { lastActiveHarness = harness }
         activeFrontmost = next
         updateTarget()
         if alreadyShowingAntigravity, next == .antigravity, target == .antigravity {
@@ -299,21 +358,32 @@ final class HarnessCoordinator {
 
         guard requested != target else {
             if requested == .zcode {
-                render()
+                render(present: shouldPresentTouchBar && !touchBarController.isPresented)
                 if remotePool != SubscriptionRouter.resolve(activeSignal).pool { refreshRemote() }
-            } else { updateMenuBar() }
+            } else if shouldPresentTouchBar && !touchBarController.isPresented {
+                render(present: true)
+            } else if !shouldPresentTouchBar && touchBarController.isPresented {
+                touchBarController.hideImmediately()
+                updateMenuBar()
+            } else {
+                updateMenuBar()
+            }
             return
         }
         stopRefresh()
         target = requested
         if target == .none {
             displayedModel = nil
-            touchBarController.hideAnimated()
+            if config.touchBarDisplayMode == .holdOption {
+                touchBarController.hideImmediately()
+            } else {
+                touchBarController.hideAnimated()
+            }
             updateMenuBar()
             return
         }
 
-        render(present: true)
+        render(present: shouldPresentTouchBar)
         let expected = generation
         let work = DispatchWorkItem { [weak self] in
             guard let self, self.generation == expected else { return }
@@ -871,8 +941,16 @@ final class HarnessCoordinator {
                               health: model.health, statusMessage: model.statusMessage, updatedAt: model.updatedAt,
                               effortBadge: model.effortBadge, evidenceLabel: model.evidenceLabel)
         } ?? model
-        if present { touchBarController.show(model: model, target: target) }
-        else { touchBarController.update(model: model) }
+        if shouldPresentTouchBar {
+            let fade: TimeInterval? = config.touchBarDisplayMode == .holdOption ? 0.10 : nil
+            if present || !touchBarController.isPresented {
+                touchBarController.show(model: model, target: target, fadeDuration: fade)
+            } else {
+                touchBarController.update(model: model)
+            }
+        } else if touchBarController.isPresented {
+            touchBarController.hideImmediately()
+        }
         updateMenuBar()
     }
 
@@ -889,7 +967,9 @@ final class HarnessCoordinator {
         menuBarController.update(status: MenuBarStatus(
             activeFrontmost: activeFrontmost.harnessID, lockedHarness: lockedHarness,
             displayedModel: displayedModel, accessibilityTrusted: AXIsProcessTrusted(), harnessHealth: entries,
-            showMenuBarQuota: config.showMenuBarQuota, menuBarQuotaMode: config.menuBarQuotaMode
+            showMenuBarQuota: config.showMenuBarQuota, menuBarQuotaMode: config.menuBarQuotaMode,
+            touchBarDisplayMode: config.touchBarDisplayMode,
+            inputMonitoringTrusted: OptionKeyTouchBarMonitor.isInputMonitoringTrusted
         ))
     }
 }
