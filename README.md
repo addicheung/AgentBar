@@ -43,17 +43,49 @@ brew install --cask daytimeflow/tap/codex-touchbar-usage
 
 **GitHub Release（Apple Silicon）**：从 [Releases (v0.6.0)](https://github.com/Daytimeflow/AgentBar/releases/latest) 下载 `CodexTouchBarUsage-v0.6.0-arm64.zip` 和 `.sha256`，校验后解压并运行 `./install.sh`。
 
+**本机源码一键安装（支持 Apple Silicon & Intel）**
+
+```bash
+git clone https://github.com/Daytimeflow/AgentBar.git
+cd AgentBar && ./install.sh
+```
+
+脚本会自动检测 macOS 版本与 Xcode Command Line Tools、按本机架构编译（兼容 Rosetta 2）、执行 ad-hoc 签名与校验、原子替换安装到 `~/Applications/CodexTouchBarHelper.app`、注册并启动 LaunchAgent，并运行只读校验。常用参数：
+
+- `--app-dir <path>`：自定义 `.app` 安装路径或父目录
+- `--arch <native|arm64|x86_64|universal>`：指定编译架构
+- `--hold-option` / `--touchbar-mode <auto|hold-option>`：启用「按住 `Option (⌥)` 显示 Touch Bar，松开立即隐藏」模式（适合平时关闭 Touch Bar、仅按 `Fn` 显示 F 键的用户；也可随时在菜单栏切换）
+- `--sign-identity <id>` / `--no-sign`：使用自定义签名身份或跳过签名
+- `--no-launch-agent` / `--no-start`：仅安装 `.app` 或暂不启动后台服务
+- `--verify-only`：只运行安装校验，不重新编译或修改文件
+
+**防冲突机制（Hold-Option 模式）**：纯被动只读监听，绝不拦截系统或应用快捷键；`Fn` F 键永远优先，按住 `⌘`/`⌃`/`⇧`/`Fn` 任意组合、`⌥+按键`、`⌥+点击`、`⌥+滚轮` 或快速轻按均不会误触（默认延迟 `220 ms`），松开立即隐藏。授权「输入监控」（或辅助功能）后可启用全局 `⌥+按键` 冲突抑制。
+
+卸载时运行 `./uninstall.sh`（自动识别 LaunchAgent 中的自定义安装路径，不会删除 `~/.codex` 或会话记录）。
+
 **首次运行怎么看是否成功？** 找到 macOS 菜单栏里的 AgentBar 状态图标，点击可查看状态；切到已安装并登录的受支持客户端，在有 Touch Bar 的 MacBook Pro 上应看到对应面板。菜单栏额度取决于客户端数据是否可用，未读取到时不要把空白当作真实额度。下方常见问题可帮助排查。
 
 <details>
 <summary><strong>源码安装、诊断、卸载与本地开发</strong></summary>
 
-### 源码编译安装
+### 源码编译安装与校验
 
 ```bash
 git clone https://github.com/Daytimeflow/AgentBar.git
-cd AgentBar && ./scripts/install_touchbar_helper.sh
+cd AgentBar && ./install.sh
+
+# 仅在按住 Option (⌥) 时显示 Touch Bar（保留 Fn F 键）
+./install.sh --hold-option
+
+# 仅执行 4 层只读校验（App 包/架构/签名、LaunchAgent/进程、--harnesses-json、本地数据目录存在性）
+./install.sh --verify-only
+./scripts/verify_touchbar_helper.sh
+
+# 构建通用二进制（arm64 + x86_64）并安装到自定义路径
+./install.sh --arch universal --app-dir ~/Applications/CodexTouchBarHelper.app
 ```
+
+（原有 `./scripts/install_touchbar_helper.sh` 和 `./scripts/uninstall_touchbar_helper.sh` 仍然可用，根目录 `./install.sh` / `./uninstall.sh` 直接复用它们。）
 
 ### CLI 诊断命令（临时目录只读运行，不污染常驻缓存）
 
@@ -82,11 +114,13 @@ tail -f ~/.codex/touchbar-usage/helper.err.log ~/.codex/touchbar-usage/helper.ou
 ```bash
 # 卸载（仅移除 App 与 LaunchAgent，不会删除 ~/.codex 或任何会话记录）
 brew uninstall --cask codex-touchbar-usage   # Homebrew 安装
-./uninstall.sh                                # Release 解压目录
-./scripts/uninstall_touchbar_helper.sh        # 源码目录
+./uninstall.sh                                # 源码目录或 Release 解压目录
+./scripts/uninstall_touchbar_helper.sh        # 源码目录（支持 --app-dir）
 
-# 本地构建与单测
-./scripts/build_touchbar_helper.sh
+# 本地构建、打包与测试
+./scripts/build_touchbar_helper.sh --arch native
+./scripts/package_release.sh --arch universal
+./scripts/test_local_install.sh
 cd helper/CodexTouchBarHelper && swift test
 ```
 
@@ -97,12 +131,14 @@ cd helper/CodexTouchBarHelper && swift test
 
 ### 配置文件：`~/.codex/touchbar-usage/config.json`
 
-无需配置即可开箱即用；如需按需启停客户端、调整前台刷新间隔（`10`–`300` 秒）或添加改名版 App 匹配，可创建：
+无需配置即可开箱即用；如需按需启停客户端、切换 Touch Bar 显示模式（`"auto"` / `"holdOption"`）、调整 Option 长按触发延迟（`0`–`1000` 毫秒，默认 `220`）、前台刷新间隔（`10`–`300` 秒）或添加改名版 App 匹配，可创建：
 
 ```json
 {
   "enabledHarnesses": ["codex", "antigravity", "claude", "opencode", "dsh", "zcode"],
   "refreshIntervalSeconds": 30,
+  "touchBarDisplayMode": "holdOption",
+  "optionHoldDelayMs": 220,
   "customAppMatchers": {
     "codex": ["MyCustomCodex"],
     "claude": ["com.example.claude-wrapper"]

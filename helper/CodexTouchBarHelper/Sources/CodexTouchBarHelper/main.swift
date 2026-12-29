@@ -155,6 +155,7 @@ private struct HarnessDiagnostic: Encodable {
 private struct HarnessDiagnostics: Encodable {
     let enabledHarnesses: [HarnessID]
     let refreshIntervalSeconds: TimeInterval
+    let touchBarDisplayMode: TouchBarDisplayMode
     let accessibilityTrusted: Bool
     let harnesses: [String: HarnessDiagnostic]
 }
@@ -284,6 +285,7 @@ if arguments.contains("--harnesses-json") {
         try printDiagnostic(HarnessDiagnostics(
             enabledHarnesses: config.enabledHarnesses,
             refreshIntervalSeconds: config.refreshIntervalSeconds,
+            touchBarDisplayMode: config.touchBarDisplayMode,
             accessibilityTrusted: AXIsProcessTrusted(),
             harnesses: Dictionary(uniqueKeysWithValues: panels)
         ))

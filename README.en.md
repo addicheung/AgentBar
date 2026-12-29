@@ -43,17 +43,49 @@ This registers a LaunchAgent and starts the helper immediately. The cask keeps i
 
 **GitHub Release (Apple Silicon)**: Download `CodexTouchBarUsage-v0.6.0-arm64.zip` and its `.sha256` from [Releases (v0.6.0)](https://github.com/Daytimeflow/AgentBar/releases/latest), verify the checksum, unzip, and run `./install.sh`.
 
+**One-command local source install (Apple Silicon & Intel)**
+
+```bash
+git clone https://github.com/Daytimeflow/AgentBar.git
+cd AgentBar && ./install.sh
+```
+
+The installer checks macOS and Xcode Command Line Tools, builds for your native architecture (including Rosetta 2 detection), applies and verifies ad-hoc code signing, atomically installs to `~/Applications/CodexTouchBarHelper.app`, registers and starts the LaunchAgent, and runs read-only verification. Common flags:
+
+- `--app-dir <path>`: custom `.app` destination or parent directory
+- `--arch <native|arm64|x86_64|universal>`: target architecture
+- `--hold-option` / `--touchbar-mode <auto|hold-option>`: show AgentBar on the Touch Bar only while holding `Option (⌥)` alone and hide immediately on release (ideal when Touch Bar is disabled except holding `Fn` for F-keys; also toggleable from the menu bar)
+- `--sign-identity <id>` / `--no-sign`: custom codesign identity or skip signing
+- `--no-launch-agent` / `--no-start`: bundle-only install or skip starting right away
+- `--verify-only`: run verification checks without building or modifying files
+
+**Conflict-free Hold-Option behavior**: uses purely passive read-only observation and never intercepts shortcuts. `Fn` F-keys always take priority; `⌘`/`⌃`/`⇧`/`Fn` combos, `⌥+key`, `⌥+Click`, `⌥+Scroll`, and quick taps (default delay `220 ms`) never trigger or flash AgentBar, and releasing `Option` hides immediately. Granting Input Monitoring (or Accessibility) enables full global `⌥+key` conflict suppression.
+
+Run `./uninstall.sh` to uninstall (auto-detects custom install paths from the LaunchAgent plist and never removes `~/.codex` or session history).
+
 **What should you see on first run?** Find the AgentBar status icon in the macOS menu bar and click it to check status. Switch to an installed and signed-in supported client: on a MacBook Pro with a Touch Bar, its panel should appear. Menu bar quota depends on available client data; a blank readout is not a quota value. See the FAQ below if you need help.
 
 <details>
 <summary><strong>Source install, diagnostics, uninstall, and development</strong></summary>
 
-### Install from source
+### Install & verify from source
 
 ```bash
 git clone https://github.com/Daytimeflow/AgentBar.git
-cd AgentBar && ./scripts/install_touchbar_helper.sh
+cd AgentBar && ./install.sh
+
+# Show AgentBar only while holding Option (⌥) alone (keeps Fn F-keys intact)
+./install.sh --hold-option
+
+# Run 4-layer read-only verification (bundle/arch/signature, LaunchAgent/process, --harnesses-json, local data presence)
+./install.sh --verify-only
+./scripts/verify_touchbar_helper.sh
+
+# Build a universal binary (arm64 + x86_64) into a custom directory
+./install.sh --arch universal --app-dir ~/Applications/CodexTouchBarHelper.app
 ```
+
+(`./scripts/install_touchbar_helper.sh` and `./scripts/uninstall_touchbar_helper.sh` remain supported; the root `./install.sh` and `./uninstall.sh` wrappers delegate to them.)
 
 ### Diagnostic CLI (isolated temporary cache, safe to run alongside the helper)
 
@@ -82,11 +114,13 @@ tail -f ~/.codex/touchbar-usage/helper.err.log ~/.codex/touchbar-usage/helper.ou
 ```bash
 # Uninstall (removes only the app & LaunchAgent; never touches ~/.codex or agent history)
 brew uninstall --cask codex-touchbar-usage   # Homebrew
-./uninstall.sh                                # Extracted release directory
-./scripts/uninstall_touchbar_helper.sh        # Source checkout
+./uninstall.sh                                # Source checkout or extracted release directory
+./scripts/uninstall_touchbar_helper.sh        # Source checkout (supports --app-dir)
 
-# Build & unit tests
-./scripts/build_touchbar_helper.sh
+# Build, package & tests
+./scripts/build_touchbar_helper.sh --arch native
+./scripts/package_release.sh --arch universal
+./scripts/test_local_install.sh
 cd helper/CodexTouchBarHelper && swift test
 ```
 
@@ -97,12 +131,14 @@ cd helper/CodexTouchBarHelper && swift test
 
 ### Configuration: `~/.codex/touchbar-usage/config.json`
 
-Works out of the box with zero configuration. Optionally customize enabled harnesses, foreground refresh interval (`10`–`300` s), or custom app matchers:
+Works out of the box with zero configuration. Optionally customize enabled harnesses, Touch Bar display mode (`"auto"` / `"holdOption"`), Option hold delay (`0`–`1000` ms, default `220`), foreground refresh interval (`10`–`300` s), or custom app matchers:
 
 ```json
 {
   "enabledHarnesses": ["codex", "antigravity", "claude", "opencode", "dsh", "zcode"],
   "refreshIntervalSeconds": 30,
+  "touchBarDisplayMode": "holdOption",
+  "optionHoldDelayMs": 220,
   "customAppMatchers": {
     "codex": ["MyCustomCodex"],
     "claude": ["com.example.claude-wrapper"]

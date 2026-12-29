@@ -721,6 +721,73 @@ struct TouchBarUIHarness {
 
         precondition(selectedLocks.isEmpty)
 
+        // Hold-Option Menu Bar mode items, Input Monitoring indicator, tooltip, and callbacks.
+        var selectedDisplayModes: [TouchBarDisplayMode] = []
+        var openedInputMonitoringCount = 0
+        let modeMenuBar = MenuBarController(
+            onSelectLock: { _ in },
+            onRefreshNow: {},
+            onOpenAccessibilitySettings: {},
+            onOpenLogsFolder: {},
+            onQuit: {},
+            onToggleMenuBarQuota: { _ in },
+            onSelectMenuBarQuotaMode: { _ in },
+            onSelectTouchBarDisplayMode: { selectedDisplayModes.append($0) },
+            onOpenInputMonitoringSettings: { openedInputMonitoringCount += 1 }
+        )
+        modeMenuBar.update(status: MenuBarStatus(
+            activeFrontmost: .codex,
+            lockedHarness: nil,
+            displayedModel: codexModel,
+            accessibilityTrusted: true,
+            harnessHealth: [.codex: MenuBarHarnessEntry(health: .live, detail: nil, updatedAt: now)],
+            touchBarDisplayMode: .auto,
+            inputMonitoringTrusted: false
+        ))
+        precondition(!modeMenuBar.statusBarToolTip.contains("按住 Option"))
+        precondition(!modeMenuBar.menuItems.contains(where: { $0.title.contains("Option 键监听") }))
+        let autoModeItem = modeMenuBar.menuItems.first(where: { $0.title == "Touch Bar：自动跟随" })
+        let holdOptionModeItem = modeMenuBar.menuItems.first(where: { $0.title == "Touch Bar：按住 Option (⌥) 显示" })
+        precondition(autoModeItem?.state == .on && holdOptionModeItem?.state == .off)
+        if let action = holdOptionModeItem?.action, let target = holdOptionModeItem?.target as? NSObject {
+            target.perform(action, with: holdOptionModeItem)
+        }
+        precondition(selectedDisplayModes == [.holdOption])
+
+        modeMenuBar.update(status: MenuBarStatus(
+            activeFrontmost: .codex,
+            lockedHarness: nil,
+            displayedModel: codexModel,
+            accessibilityTrusted: true,
+            harnessHealth: [.codex: MenuBarHarnessEntry(health: .live, detail: nil, updatedAt: now)],
+            touchBarDisplayMode: .holdOption,
+            inputMonitoringTrusted: false
+        ))
+        precondition(modeMenuBar.statusBarToolTip.contains("按住 Option 显示 Touch Bar"))
+        let holdAutoItem = modeMenuBar.menuItems.first(where: { $0.title == "Touch Bar：自动跟随" })
+        let holdOnItem = modeMenuBar.menuItems.first(where: { $0.title == "Touch Bar：按住 Option (⌥) 显示" })
+        precondition(holdAutoItem?.state == .off && holdOnItem?.state == .on)
+        let untrustedInputItem = modeMenuBar.menuItems.first(where: { $0.title == "Option 键监听（输入监控）：未授权（点击授权）" })
+        precondition(untrustedInputItem != nil)
+        if let action = untrustedInputItem?.action, let target = untrustedInputItem?.target as? NSObject {
+            target.perform(action, with: untrustedInputItem)
+        }
+        if let action = holdAutoItem?.action, let target = holdAutoItem?.target as? NSObject {
+            target.perform(action, with: holdAutoItem)
+        }
+        precondition(openedInputMonitoringCount == 1 && selectedDisplayModes == [.holdOption, .auto])
+
+        modeMenuBar.update(status: MenuBarStatus(
+            activeFrontmost: .codex,
+            lockedHarness: nil,
+            displayedModel: codexModel,
+            accessibilityTrusted: true,
+            harnessHealth: [.codex: MenuBarHarnessEntry(health: .live, detail: nil, updatedAt: now)],
+            touchBarDisplayMode: .holdOption,
+            inputMonitoringTrusted: true
+        ))
+        precondition(modeMenuBar.menuItems.contains(where: { $0.title == "Option 键监听（输入监控）：已授权" }))
+
         print("Native AppKit multi-harness rendering & MenuBar smoke: PASS (16 @2x PNGs written to \(directory.path))")
     }
 
