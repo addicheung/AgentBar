@@ -1428,5 +1428,23 @@ extension MultiHarnessCoreHarness {
         precondition(machine.flagsChanged(.option) == .scheduleReveal)
         precondition(machine.interruptedByKeyOrPointer() == .cancelPending && machine.state == .suppressed)
         precondition(machine.systemInterrupted() == .none && machine.state == .idle)
+
+        var poller = OptionHoldPoller(holdDelay: 0.20)
+        precondition(poller.process(OptionInputSample(
+            uptime: 10.00, modifiers: .option, flagsChangedAge: 0.04,
+            keyDownAge: 5.0, pointerEventAge: 5.0, pressedMouseButtons: 0
+        )) == .noChange)
+        precondition(poller.process(OptionInputSample(
+            uptime: 10.17, modifiers: .option, flagsChangedAge: 0.21,
+            keyDownAge: 5.17, pointerEventAge: 5.17, pressedMouseButtons: 0
+        )) == .show && poller.isRevealed)
+        precondition(poller.process(OptionInputSample(
+            uptime: 10.22, modifiers: .option, flagsChangedAge: 0.26,
+            keyDownAge: 0.01, pointerEventAge: 5.22, pressedMouseButtons: 0
+        )) == .hide && poller.machine.state == .suppressed)
+        precondition(poller.process(OptionInputSample(
+            uptime: 10.30, modifiers: [], flagsChangedAge: 0.01,
+            keyDownAge: 0.09, pointerEventAge: 5.30, pressedMouseButtons: 0
+        )) == .noChange && poller.machine.state == .idle)
     }
 }

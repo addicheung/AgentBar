@@ -315,6 +315,7 @@ final class HarnessCoordinator {
     }
 
     func openInputMonitoringSettings() {
+        OptionKeyTouchBarMonitor.requestInputMonitoringAccess()
         let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_ListenEvent")!
         NSWorkspace.shared.open(url)
     }
@@ -942,7 +943,7 @@ final class HarnessCoordinator {
                               effortBadge: model.effortBadge, evidenceLabel: model.evidenceLabel)
         } ?? model
         if shouldPresentTouchBar {
-            let fade: TimeInterval? = config.touchBarDisplayMode == .holdOption ? 0.10 : nil
+            let fade: TimeInterval? = config.touchBarDisplayMode == .holdOption ? 0 : nil
             if present || !touchBarController.isPresented {
                 touchBarController.show(model: model, target: target, fadeDuration: fade)
             } else {

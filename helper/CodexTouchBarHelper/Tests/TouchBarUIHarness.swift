@@ -767,7 +767,7 @@ struct TouchBarUIHarness {
         let holdAutoItem = modeMenuBar.menuItems.first(where: { $0.title == "Touch Bar：自动跟随" })
         let holdOnItem = modeMenuBar.menuItems.first(where: { $0.title == "Touch Bar：按住 Option (⌥) 显示" })
         precondition(holdAutoItem?.state == .off && holdOnItem?.state == .on)
-        let untrustedInputItem = modeMenuBar.menuItems.first(where: { $0.title == "Option 键监听（输入监控）：未授权（点击授权）" })
+        let untrustedInputItem = modeMenuBar.menuItems.first(where: { $0.title == "Option 键监听：免授权模式（点击可授输入监控）" })
         precondition(untrustedInputItem != nil)
         if let action = untrustedInputItem?.action, let target = untrustedInputItem?.target as? NSObject {
             target.perform(action, with: untrustedInputItem)
@@ -786,7 +786,13 @@ struct TouchBarUIHarness {
             touchBarDisplayMode: .holdOption,
             inputMonitoringTrusted: true
         ))
-        precondition(modeMenuBar.menuItems.contains(where: { $0.title == "Option 键监听（输入监控）：已授权" }))
+        precondition(modeMenuBar.menuItems.contains(where: { $0.title == "Option 键监听：已授权（事件直通）" }))
+
+        let instantController = TouchBarController(usesSystemTouchBar: false)
+        instantController.show(model: codexModel, target: .codex, fadeDuration: 0)
+        precondition(instantController.isPresented)
+        instantController.hideImmediately()
+        precondition(!instantController.isPresented)
 
         print("Native AppKit multi-harness rendering & MenuBar smoke: PASS (16 @2x PNGs written to \(directory.path))")
     }

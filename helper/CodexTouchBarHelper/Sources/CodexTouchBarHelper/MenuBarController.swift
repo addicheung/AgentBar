@@ -290,17 +290,15 @@ final class MenuBarController: NSObject, NSMenuDelegate {
 
         if currentStatus.touchBarDisplayMode == .holdOption {
             let inputTitle = currentStatus.inputMonitoringTrusted
-                ? "Option 键监听（输入监控）：已授权"
-                : "Option 键监听（输入监控）：未授权（点击授权）"
+                ? "Option 键监听：已授权（事件直通）"
+                : "Option 键监听：免授权模式（点击可授输入监控）"
             let inputItem = NSMenuItem(
                 title: inputTitle,
                 action: #selector(triggerInputMonitoringSettings),
                 keyEquivalent: ""
             )
             inputItem.target = self
-            inputItem.image = Self.makeDotImage(
-                color: currentStatus.inputMonitoringTrusted ? NSColor.systemGreen : NSColor.systemOrange
-            )
+            inputItem.image = Self.makeDotImage(color: NSColor.systemGreen)
             menu.addItem(inputItem)
         }
 

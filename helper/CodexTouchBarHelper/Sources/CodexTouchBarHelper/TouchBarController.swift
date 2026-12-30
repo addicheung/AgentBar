@@ -217,6 +217,19 @@ final class TouchBarController: NSObject, NSTouchBarDelegate {
         showWorkItem?.cancel()
         hideWorkItem?.cancel()
         animationGeneration += 1
+        let resolvedDuration = fadeDuration ?? fadeInDuration
+
+        if resolvedDuration <= 0 {
+            hostView.alphaValue = 1
+            if !isPresented {
+                presentSystemModalTouchBar()
+                isPresented = true
+            }
+            hostView.needsDisplay = true
+            unifiedView.needsDisplay = true
+            return
+        }
+
         let alreadyVisible = isPresented && hostView.alphaValue == 1
 
         if !isPresented {
@@ -230,7 +243,6 @@ final class TouchBarController: NSObject, NSTouchBarDelegate {
         }
 
         let expected = animationGeneration
-        let resolvedDuration = fadeDuration ?? fadeInDuration
         let work = DispatchWorkItem { [weak self] in
             Task { @MainActor [weak self] in
                 guard let self, self.animationGeneration == expected else { return }
@@ -246,7 +258,15 @@ final class TouchBarController: NSObject, NSTouchBarDelegate {
         let expected = animationGeneration
         animateOpacity(to: 1, duration: duration, timing: CAMediaTimingFunction(name: .easeOut)) { [weak self] in
             Task { @MainActor [weak self] in
-                guard let self, self.animationGeneration == expected else { return }
+                guard let self, self.animationGeneration == expected, self.isPresented else { return }
+                self.hostView.alphaValue = 1
+                self.hostView.needsDisplay = true
+            }
+        }
+        // Background Touch Bar animations do not always deliver completion callbacks.
+        DispatchQueue.main.asyncAfter(deadline: .now() + duration + 0.05) { [weak self] in
+            Task { @MainActor [weak self] in
+                guard let self, self.animationGeneration == expected, self.isPresented else { return }
                 self.hostView.alphaValue = 1
                 self.hostView.needsDisplay = true
             }
@@ -286,6 +306,9 @@ final class TouchBarController: NSObject, NSTouchBarDelegate {
         guard host.responds(to: selector) else {
             NSLog("CodexTouchBarHelper: NSTouchBar selector unavailable: \(selectorName)")
             return
+        }
+        if ProcessInfo.processInfo.environment["CODEX_TOUCHBAR_DEBUG"] == "1" {
+            NSLog("CodexTouchBarHelper: invoking NSTouchBar.%@", selectorName)
         }
         if let second {
             _ = host.perform(selector, with: first, with: second)
