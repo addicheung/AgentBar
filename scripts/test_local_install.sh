@@ -125,6 +125,8 @@ cat > "${MOCK_BIN}/sysctl" <<'MOCK'
 set -euo pipefail
 if [[ "${1:-}" == "-n" && "${2:-}" == "hw.optional.arm64" ]]; then
   echo "${MOCK_ROSETTA_ARM64:-0}"
+elif [[ "${1:-}" == "-n" && "${2:-}" == "hw.ncpu" ]]; then
+  echo "${MOCK_NCPU:-4}"
 else
   echo "0"
 fi
@@ -136,7 +138,7 @@ set -euo pipefail
 if [[ "${MOCK_CLT_MISSING:-0}" == "1" ]]; then
   exit 2
 fi
-echo "/Library/Developer/CommandLineTools"
+echo "${MOCK_DEV_DIR:-${AGENTBAR_CLT_DIR:-/Library/Developer/CommandLineTools}}"
 MOCK
 
 cat > "${MOCK_BIN}/xcrun" <<'MOCK'
@@ -558,6 +560,7 @@ export AGENTBAR_OPEN="${MOCK_BIN}/open"
 export AGENTBAR_SLEEP="${MOCK_BIN}/sleep"
 export AGENTBAR_ZIP="${MOCK_BIN}/zip"
 export AGENTBAR_SHASUM="${MOCK_BIN}/shasum"
+export AGENTBAR_CLT_DIR="${TEST_ROOT}/clt"
 export MOCK_STATE_DIR="${STATE_DIR}"
 export MOCK_LOG_FILE="${LOG_FILE}"
 
@@ -857,6 +860,37 @@ else
   fail "malformed config.json should cause --hold-option install to exit non-zero"
 fi
 assert_eq "{broken-json" "$(cat "${CFG}")" "malformed config.json is preserved untouched"
+
+# 18. Direct swiftc build passes -j <ncpu> and honors AGENTBAR_FORCE_DIRECT_SWIFTC=1.
+reset_state
+H="$(make_home direct-j)"
+out="$(HOME="${H}" MOCK_UNAME_M=x86_64 MOCK_ROSETTA_ARM64=0 MOCK_NCPU=6 AGENTBAR_FORCE_DIRECT_SWIFTC=1 \
+  "${ROOT}/scripts/build_touchbar_helper.sh" --arch native --app-dir "${H}/Apps/Direct.app" 2>&1)"
+calls="$(cat "${LOG_FILE}")"
+assert_contains "${calls}" "swiftc -j 6" "direct swiftc build passes -j hw.ncpu"
+assert_contains "${out}" "Compiling CodexTouchBarCore" "direct swiftc prints Core progress"
+assert_contains "${out}" "Compiling CodexTouchBarHelper" "direct swiftc prints Helper progress"
+assert_not_contains "${calls}" "swift build" "AGENTBAR_FORCE_DIRECT_SWIFTC=1 bypasses SwiftPM"
+
+# Also check CLT-only message when platform path is unavailable.
+reset_state
+out="$(HOME="${H}" MOCK_UNAME_M=x86_64 MOCK_ROSETTA_ARM64=0 MOCK_NO_SWIFTPM=1 \
+  "${ROOT}/scripts/build_touchbar_helper.sh" --arch native --app-dir "${H}/Apps/CLT.app" 2>&1)"
+assert_contains "${out}" "Xcode Command Line Tools detected" "CLT-only toolchain prints clear direct build message"
+assert_contains "$(cat "${LOG_FILE}")" "swiftc -j 4" "CLT-only direct swiftc defaults to mock hw.ncpu=4"
+
+# 19. Stale CLT module.modulemap alongside bridging.modulemap fails preflight with exit 3 and fix command.
+reset_state
+STALE_CLT="${TEST_ROOT}/stale-clt"
+mkdir -p "${STALE_CLT}/usr/include/swift"
+: > "${STALE_CLT}/usr/include/swift/module.modulemap"
+: > "${STALE_CLT}/usr/include/swift/bridging.modulemap"
+rc=0
+out="$(HOME="${H}" AGENTBAR_CLT_DIR="${STALE_CLT}" MOCK_DEV_DIR="${STALE_CLT}" \
+  "${ROOT}/scripts/build_touchbar_helper.sh" --app-dir "${H}/Apps/Stale.app" 2>&1)" || rc=$?
+assert_rc 3 "${rc}" "stale CLT module map conflict fails preflight with exit 3"
+assert_contains "${out}" "SwiftBridging" "stale CLT conflict mentions SwiftBridging"
+assert_contains "${out}" "sudo rm /Library/Developer/CommandLineTools/usr/include/swift/module.modulemap" "stale CLT conflict prints exact fix command"
 
 printf '\nTest summary: %d passed, %d failed\n' "${PASS}" "${FAIL}"
 if [[ "${FAIL}" -gt 0 ]]; then

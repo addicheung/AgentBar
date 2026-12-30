@@ -4,13 +4,16 @@ on:
   push:
     branches:
       - main
-      - 'feat/**'
   pull_request:
   workflow_dispatch:
 
+concurrency:
+  group: macos-verify-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
 jobs:
   macos-verify:
-    runs-on: macos-15
+    runs-on: macos-15-intel
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
@@ -27,6 +30,12 @@ jobs:
 
       - name: Run TouchBarUI checks
         run: ./scripts/test_touchbar_ui.sh
+
+      - name: Verify direct swiftc build
+        run: |
+          AGENTBAR_FORCE_DIRECT_SWIFTC=1 ./scripts/build_touchbar_helper.sh --arch native --app-dir /tmp/agentbar-direct-check/CodexTouchBarHelper.app
+          /tmp/agentbar-direct-check/CodexTouchBarHelper.app/Contents/MacOS/CodexTouchBarHelper --harnesses-json >/dev/null
+          rm -rf /tmp/agentbar-direct-check
 
       - name: Build & package universal release
         run: ./scripts/package_release.sh --arch universal

@@ -352,11 +352,11 @@ if [[ "${TOUCHBAR_MODE}" == "holdOption" ]]; then
 
 Note (Hold-Option mode):
   Hold Option (⌥) alone to reveal AgentBar on the Touch Bar; release to hide
-  immediately. Fn F-keys, Cmd/Ctrl/Shift combos, Option+Click, and Option+Scroll
-  are never intercepted or overridden. For full global Option+<key> conflict
-  suppression, grant Input Monitoring (or Accessibility) permission to
-  ${APP_DIR} under
-  System Settings -> Privacy & Security -> Input Monitoring.
+  immediately. Option detection and conflict suppression (Fn F-keys,
+  Cmd/Ctrl/Shift combos, Option+<key>, Option+Click, Option+Scroll) work out of
+  the box with zero permissions — Input Monitoring / Accessibility is optional.
+  If macOS hides custom Touch Bars, ensure:
+    System Settings -> Keyboard -> Touch Bar Settings -> "Touch Bar shows: App Controls"
 MSG
 fi
 

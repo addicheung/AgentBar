@@ -5,10 +5,16 @@ import CoreGraphics
 
 @MainActor
 final class OptionKeyTouchBarMonitor {
+    private static let idlePollInterval: TimeInterval = 0.04
+    private static let idlePollTolerance: TimeInterval = 0.015
+    private static let activePollInterval: TimeInterval = 0.02
+    private static let activePollTolerance: TimeInterval = 0.005
+
     private var holdDelay: TimeInterval
     private let onActiveChanged: (Bool) -> Void
-    private var stateMachine = OptionHoldStateMachine()
+    private var poller: OptionHoldPoller
     private var isStarted = false
+    private var isSystemSuspended = false
 
     private var globalFlagsMonitor: Any?
     private var globalPointerMonitor: Any?
@@ -16,17 +22,22 @@ final class OptionKeyTouchBarMonitor {
     private var localMonitor: Any?
     private var workspaceObservers: [NSObjectProtocol] = []
 
-    private var revealWorkItem: DispatchWorkItem?
-    private var revealGeneration = 0
-    private var watchdogTimer: Timer?
+    private var pollTimer: Timer?
+    private var currentPollInterval: TimeInterval?
 
     init(holdDelay: TimeInterval = 0.22, onActiveChanged: @escaping (Bool) -> Void) {
-        self.holdDelay = max(0, min(1.0, holdDelay))
+        let clamped = max(0, min(1.0, holdDelay))
+        self.holdDelay = clamped
         self.onActiveChanged = onActiveChanged
+        self.poller = OptionHoldPoller(holdDelay: clamped)
     }
 
     nonisolated static var isInputMonitoringTrusted: Bool {
         CGPreflightListenEventAccess() || AXIsProcessTrusted()
+    }
+
+    nonisolated static func requestInputMonitoringAccess() {
+        _ = CGRequestListenEventAccess()
     }
 
     nonisolated static func modifierMask(from flags: NSEvent.ModifierFlags) -> ModifierKeyMask {
@@ -40,28 +51,72 @@ final class OptionKeyTouchBarMonitor {
         return mask
     }
 
+    nonisolated static func modifierMask(from flags: CGEventFlags) -> ModifierKeyMask {
+        var mask: ModifierKeyMask = []
+        if flags.contains(.maskAlternate) { mask.insert(.option) }
+        if flags.contains(.maskCommand) { mask.insert(.command) }
+        if flags.contains(.maskControl) { mask.insert(.control) }
+        if flags.contains(.maskShift) { mask.insert(.shift) }
+        if flags.contains(.maskSecondaryFn) { mask.insert(.function) }
+        return mask
+    }
+
+    private static var debugEnabled: Bool {
+        ProcessInfo.processInfo.environment["CODEX_TOUCHBAR_DEBUG"] == "1"
+    }
+
+    private static func currentSample() -> OptionInputSample {
+        let uptime = ProcessInfo.processInfo.systemUptime
+        let modifiers = modifierMask(from: CGEventSource.flagsState(.combinedSessionState))
+        // Read flagsChanged age before key/pointer ages so call-order skew cannot look like activity after Option.
+        let flagsChangedAge = CGEventSource.secondsSinceLastEventType(.combinedSessionState, eventType: .flagsChanged)
+        let keyDownAge = CGEventSource.secondsSinceLastEventType(.combinedSessionState, eventType: .keyDown)
+        let leftMouseAge = CGEventSource.secondsSinceLastEventType(.combinedSessionState, eventType: .leftMouseDown)
+        let rightMouseAge = CGEventSource.secondsSinceLastEventType(.combinedSessionState, eventType: .rightMouseDown)
+        let otherMouseAge = CGEventSource.secondsSinceLastEventType(.combinedSessionState, eventType: .otherMouseDown)
+        let scrollAge = CGEventSource.secondsSinceLastEventType(.combinedSessionState, eventType: .scrollWheel)
+        let pointerEventAge = min(min(leftMouseAge, rightMouseAge), min(otherMouseAge, scrollAge))
+        let pressedMouseButtons = UInt32(truncatingIfNeeded: NSEvent.pressedMouseButtons)
+        return OptionInputSample(
+            uptime: uptime,
+            modifiers: modifiers,
+            flagsChangedAge: flagsChangedAge,
+            keyDownAge: keyDownAge,
+            pointerEventAge: pointerEventAge,
+            pressedMouseButtons: pressedMouseButtons
+        )
+    }
+
     func updateHoldDelay(_ delay: TimeInterval) {
-        holdDelay = max(0, min(1.0, delay))
+        let clamped = max(0, min(1.0, delay))
+        holdDelay = clamped
+        poller.updateHoldDelay(clamped)
     }
 
     func start() {
         guard !isStarted else { return }
         isStarted = true
-        stateMachine = OptionHoldStateMachine()
+        isSystemSuspended = false
+        poller = OptionHoldPoller(holdDelay: holdDelay)
 
         // If Option is already down while enabling this mode, stay suppressed until released.
-        let initialMask = Self.modifierMask(from: NSEvent.modifierFlags)
-        if initialMask.contains(.option) {
-            _ = stateMachine.flagsChanged(initialMask)
-            _ = stateMachine.interruptedByKeyOrPointer()
+        let initialModifiers = Self.modifierMask(from: CGEventSource.flagsState(.combinedSessionState))
+        poller.seedInitialModifiers(initialModifiers)
+
+        if Self.debugEnabled {
+            NSLog(
+                "CodexTouchBarHelper: option monitor started (holdDelay=%.3fs, inputMonitoringTrusted=%@, axTrusted=%@)",
+                holdDelay,
+                String(Self.isInputMonitoringTrusted),
+                String(AXIsProcessTrusted())
+            )
         }
 
-        // Separate passive global monitors so modifier and pointer conflict checks work even
-        // before Input Monitoring is granted; global keyDown becomes active once trusted.
-        globalFlagsMonitor = NSEvent.addGlobalMonitorForEvents(matching: .flagsChanged) { [weak self] event in
-            let mask = Self.modifierMask(from: event.modifierFlags)
+        // Optional passive event monitors act as instant accelerators when macOS delivers them.
+        // Zero-permission CGEventSource polling below ensures Option detection and conflict checks always work.
+        globalFlagsMonitor = NSEvent.addGlobalMonitorForEvents(matching: .flagsChanged) { [weak self] _ in
             Task { @MainActor [weak self] in
-                self?.handleFlagsChanged(mask)
+                self?.pollNow()
             }
         }
 
@@ -69,13 +124,13 @@ final class OptionKeyTouchBarMonitor {
             matching: [.leftMouseDown, .rightMouseDown, .otherMouseDown, .scrollWheel]
         ) { [weak self] _ in
             Task { @MainActor [weak self] in
-                self?.handleKeyOrPointerInterrupt()
+                self?.handleExternalInterrupt()
             }
         }
 
         globalKeyDownMonitor = NSEvent.addGlobalMonitorForEvents(matching: .keyDown) { [weak self] _ in
             Task { @MainActor [weak self] in
-                self?.handleKeyOrPointerInterrupt()
+                self?.handleExternalInterrupt()
             }
         }
 
@@ -83,31 +138,49 @@ final class OptionKeyTouchBarMonitor {
             matching: [.flagsChanged, .keyDown, .leftMouseDown, .rightMouseDown, .otherMouseDown, .scrollWheel]
         ) { [weak self] event in
             let type = event.type
-            let mask = Self.modifierMask(from: event.modifierFlags)
             Task { @MainActor [weak self] in
-                self?.handleLocalEvent(type: type, mask: mask)
+                if type == .flagsChanged {
+                    self?.pollNow()
+                } else {
+                    self?.handleExternalInterrupt()
+                }
             }
             return event
         }
 
         let center = NSWorkspace.shared.notificationCenter
-        let notifications: [Notification.Name] = [
+        let suspendNotifications: [Notification.Name] = [
             NSWorkspace.willSleepNotification,
             NSWorkspace.screensDidSleepNotification,
             NSWorkspace.sessionDidResignActiveNotification
         ]
-        workspaceObservers = notifications.map { name in
+        let resumeNotifications: [Notification.Name] = [
+            NSWorkspace.didWakeNotification,
+            NSWorkspace.screensDidWakeNotification,
+            NSWorkspace.sessionDidBecomeActiveNotification
+        ]
+
+        workspaceObservers = suspendNotifications.map { name in
             center.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
                 Task { @MainActor [weak self] in
-                    self?.handleSystemInterrupt()
+                    self?.handleSystemSuspend()
+                }
+            }
+        } + resumeNotifications.map { name in
+            center.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
+                Task { @MainActor [weak self] in
+                    self?.handleSystemResume()
                 }
             }
         }
+
+        syncPollTimer()
     }
 
     func stop() {
         guard isStarted else { return }
         isStarted = false
+        isSystemSuspended = false
 
         if let monitor = globalFlagsMonitor {
             NSEvent.removeMonitor(monitor)
@@ -132,127 +205,89 @@ final class OptionKeyTouchBarMonitor {
         }
         workspaceObservers.removeAll()
 
-        cancelPendingReveal()
-        stopWatchdog()
+        invalidatePollTimer()
 
-        let wasActive = stateMachine.isRevealed
-        stateMachine = OptionHoldStateMachine()
+        let wasActive = poller.isRevealed
+        poller = OptionHoldPoller(holdDelay: holdDelay)
         if wasActive {
             onActiveChanged(false)
         }
     }
 
-    // MARK: - Event Handling
+    // MARK: - Polling & Event Handling
 
-    private func handleLocalEvent(type: NSEvent.EventType, mask: ModifierKeyMask) {
-        if type == .flagsChanged {
-            handleFlagsChanged(mask)
-        } else {
-            handleKeyOrPointerInterrupt()
-        }
+    private func pollNow() {
+        guard isStarted, !isSystemSuspended else { return }
+        let sample = Self.currentSample()
+        let decision = poller.process(sample)
+        syncPollTimer()
+        apply(decision)
     }
 
-    private func handleFlagsChanged(_ mask: ModifierKeyMask) {
+    private func handleExternalInterrupt() {
+        guard isStarted, !isSystemSuspended else { return }
+        let decision = poller.interruptedByExternalEvent()
+        syncPollTimer()
+        apply(decision)
+    }
+
+    private func handleSystemSuspend() {
         guard isStarted else { return }
-        apply(stateMachine.flagsChanged(mask))
+        isSystemSuspended = true
+        invalidatePollTimer()
+        apply(poller.systemInterrupted())
     }
 
-    private func handleKeyOrPointerInterrupt() {
+    private func handleSystemResume() {
         guard isStarted else { return }
-        apply(stateMachine.interruptedByKeyOrPointer())
+        isSystemSuspended = false
+        let liveModifiers = Self.modifierMask(from: CGEventSource.flagsState(.combinedSessionState))
+        poller.seedInitialModifiers(liveModifiers)
+        syncPollTimer()
     }
 
-    private func handleSystemInterrupt() {
-        guard isStarted else { return }
-        apply(stateMachine.systemInterrupted())
-    }
-
-    private func apply(_ effect: OptionHoldEffect) {
-        switch effect {
-        case .none:
-            syncWatchdog()
-        case .scheduleReveal:
-            scheduleReveal()
-        case .cancelPending:
-            cancelPendingReveal()
-            stopWatchdog()
-        case .dismissImmediately:
-            cancelPendingReveal()
-            stopWatchdog()
+    private func apply(_ decision: OptionPollDecision) {
+        switch decision {
+        case .noChange:
+            break
+        case .show:
+            if Self.debugEnabled {
+                NSLog("CodexTouchBarHelper: option hold reveal")
+            }
+            onActiveChanged(true)
+        case .hide:
+            if Self.debugEnabled {
+                NSLog("CodexTouchBarHelper: option hold hide")
+            }
             onActiveChanged(false)
         }
     }
 
-    private func scheduleReveal() {
-        cancelPendingReveal()
-        let expected = revealGeneration
-        startWatchdog()
-
-        let work = DispatchWorkItem { [weak self] in
+    private func syncPollTimer() {
+        guard isStarted, !isSystemSuspended else {
+            invalidatePollTimer()
+            return
+        }
+        let desiredInterval = poller.isOptionTrackingActive ? Self.activePollInterval : Self.idlePollInterval
+        let desiredTolerance = poller.isOptionTrackingActive ? Self.activePollTolerance : Self.idlePollTolerance
+        if currentPollInterval == desiredInterval, pollTimer != nil {
+            return
+        }
+        invalidatePollTimer()
+        currentPollInterval = desiredInterval
+        let timer = Timer(timeInterval: desiredInterval, repeats: true) { [weak self] _ in
             Task { @MainActor [weak self] in
-                guard let self, self.isStarted, self.revealGeneration == expected else { return }
-                self.revealWorkItem = nil
-
-                if NSEvent.pressedMouseButtons != 0 {
-                    self.handleKeyOrPointerInterrupt()
-                    return
-                }
-                let liveMask = Self.modifierMask(from: NSEvent.modifierFlags)
-                guard liveMask.isPureOption else {
-                    self.handleFlagsChanged(liveMask)
-                    return
-                }
-                if self.stateMachine.holdTimerFired() {
-                    self.syncWatchdog()
-                    self.onActiveChanged(true)
-                }
+                self?.pollNow()
             }
         }
-        revealWorkItem = work
-
-        if holdDelay <= 0 {
-            DispatchQueue.main.async(execute: work)
-        } else {
-            DispatchQueue.main.asyncAfter(deadline: .now() + holdDelay, execute: work)
-        }
-    }
-
-    private func cancelPendingReveal() {
-        revealWorkItem?.cancel()
-        revealWorkItem = nil
-        revealGeneration += 1
-    }
-
-    private func syncWatchdog() {
-        if stateMachine.state == .pending || stateMachine.state == .active {
-            startWatchdog()
-        } else {
-            stopWatchdog()
-        }
-    }
-
-    private func startWatchdog() {
-        guard watchdogTimer == nil else { return }
-        let timer = Timer(timeInterval: 0.12, repeats: true) { [weak self] _ in
-            Task { @MainActor [weak self] in
-                guard let self, self.isStarted else { return }
-                if NSEvent.pressedMouseButtons != 0 {
-                    self.handleKeyOrPointerInterrupt()
-                    return
-                }
-                let liveMask = Self.modifierMask(from: NSEvent.modifierFlags)
-                if !liveMask.isPureOption {
-                    self.handleFlagsChanged(liveMask)
-                }
-            }
-        }
-        timer.tolerance = 0.03
+        timer.tolerance = desiredTolerance
         RunLoop.main.add(timer, forMode: .common)
-        watchdogTimer = timer
+        pollTimer = timer
     }
 
-    private func stopWatchdog() {
-        watchdogTimer?.invalidate()
-        watchdogTimer = nil
+    private func invalidatePollTimer() {
+        pollTimer?.invalidate()
+        pollTimer = nil
+        currentPollInterval = nil
     }
 }

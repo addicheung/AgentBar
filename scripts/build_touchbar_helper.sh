@@ -138,6 +138,7 @@ build_direct_slice() {
   local slice_arch="$1"
   local slice_dir="$2"
   local sdk_path="$3"
+  local build_jobs="$4"
   local target_triple="${slice_arch}-apple-macosx${MACOSX_DEPLOYMENT_TARGET}"
   local swift_flags=(-Onone)
   if [[ "${CONFIGURATION}" == "release" ]]; then
@@ -147,7 +148,9 @@ build_direct_slice() {
   rm -rf "${slice_dir}"
   mkdir -p "${slice_dir}"
 
+  echo "Compiling CodexTouchBarCore (${slice_arch}, -j ${build_jobs})..." >&2
   "${SWIFTC_BIN}" \
+    -j "${build_jobs}" \
     "${swift_flags[@]+"${swift_flags[@]}"}" \
     -sdk "${sdk_path}" \
     -target "${target_triple}" \
@@ -160,7 +163,9 @@ build_direct_slice() {
     -emit-module-path "${slice_dir}/CodexTouchBarCore.swiftmodule" \
     -o "${slice_dir}/libCodexTouchBarCore.a"
 
+  echo "Compiling CodexTouchBarHelper (${slice_arch}, -j ${build_jobs})..." >&2
   "${SWIFTC_BIN}" \
+    -j "${build_jobs}" \
     "${swift_flags[@]+"${swift_flags[@]}"}" \
     -sdk "${sdk_path}" \
     -target "${target_triple}" \
@@ -171,6 +176,7 @@ build_direct_slice() {
     -o "${slice_dir}/${AGENTBAR_EXECUTABLE_NAME}"
 }
 
+BUILD_JOBS="$(agentbar_build_jobs)"
 BINARY=""
 SWIFTPM_ARCH_ARGS=()
 if [[ "${TARGET_ARCH}" == "universal" ]]; then
@@ -179,12 +185,22 @@ else
   SWIFTPM_ARCH_ARGS=(--arch "${TARGET_ARCH}")
 fi
 
-if "${XCRUN_BIN}" --sdk macosx --show-sdk-platform-path >/dev/null 2>&1 \
-  && "${SWIFT_BIN}" build -c "${CONFIGURATION}" "${SWIFTPM_ARCH_ARGS[@]+"${SWIFTPM_ARCH_ARGS[@]}"}" --package-path "${PACKAGE_DIR}"; then
+USE_DIRECT_SWIFTC=0
+if [[ "${AGENTBAR_FORCE_DIRECT_SWIFTC:-0}" == "1" ]]; then
+  echo "AGENTBAR_FORCE_DIRECT_SWIFTC=1; using direct swiftc build (${TARGET_ARCH}, -j ${BUILD_JOBS})." >&2
+  USE_DIRECT_SWIFTC=1
+elif ! "${XCRUN_BIN}" --sdk macosx --show-sdk-platform-path >/dev/null 2>&1; then
+  echo "Xcode Command Line Tools detected (no full Xcode platform); using direct swiftc build (${TARGET_ARCH}, -j ${BUILD_JOBS})." >&2
+  USE_DIRECT_SWIFTC=1
+elif "${SWIFT_BIN}" build -c "${CONFIGURATION}" "${SWIFTPM_ARCH_ARGS[@]+"${SWIFTPM_ARCH_ARGS[@]}"}" --package-path "${PACKAGE_DIR}"; then
   BIN_DIR="$("${SWIFT_BIN}" build -c "${CONFIGURATION}" "${SWIFTPM_ARCH_ARGS[@]+"${SWIFTPM_ARCH_ARGS[@]}"}" --package-path "${PACKAGE_DIR}" --show-bin-path)"
   BINARY="${BIN_DIR}/${AGENTBAR_EXECUTABLE_NAME}"
 else
-  echo "SwiftPM build unavailable or failed; falling back to direct swiftc build (${TARGET_ARCH})." >&2
+  echo "SwiftPM build failed; falling back to direct swiftc build (${TARGET_ARCH}, -j ${BUILD_JOBS})." >&2
+  USE_DIRECT_SWIFTC=1
+fi
+
+if [[ "${USE_DIRECT_SWIFTC}" -eq 1 ]]; then
   SDK_PATH="$("${XCRUN_BIN}" --sdk macosx --show-sdk-path)"
   DIRECT_BUILD_DIR="${PACKAGE_DIR}/.build/direct-${CONFIGURATION}-${TARGET_ARCH}"
   rm -rf "${DIRECT_BUILD_DIR}"
@@ -195,15 +211,15 @@ else
       echo "lipo tool not found at ${LIPO_BIN}; required for universal builds." >&2
       exit 1
     fi
-    build_direct_slice "arm64" "${DIRECT_BUILD_DIR}/arm64" "${SDK_PATH}"
-    build_direct_slice "x86_64" "${DIRECT_BUILD_DIR}/x86_64" "${SDK_PATH}"
+    build_direct_slice "arm64" "${DIRECT_BUILD_DIR}/arm64" "${SDK_PATH}" "${BUILD_JOBS}"
+    build_direct_slice "x86_64" "${DIRECT_BUILD_DIR}/x86_64" "${SDK_PATH}" "${BUILD_JOBS}"
     "${LIPO_BIN}" -create \
       -output "${DIRECT_BUILD_DIR}/${AGENTBAR_EXECUTABLE_NAME}" \
       "${DIRECT_BUILD_DIR}/arm64/${AGENTBAR_EXECUTABLE_NAME}" \
       "${DIRECT_BUILD_DIR}/x86_64/${AGENTBAR_EXECUTABLE_NAME}"
     BINARY="${DIRECT_BUILD_DIR}/${AGENTBAR_EXECUTABLE_NAME}"
   else
-    build_direct_slice "${TARGET_ARCH}" "${DIRECT_BUILD_DIR}" "${SDK_PATH}"
+    build_direct_slice "${TARGET_ARCH}" "${DIRECT_BUILD_DIR}" "${SDK_PATH}" "${BUILD_JOBS}"
     BINARY="${DIRECT_BUILD_DIR}/${AGENTBAR_EXECUTABLE_NAME}"
   fi
 fi
@@ -220,6 +236,9 @@ cp "${BINARY}" "${STAGE_APP}/Contents/MacOS/${AGENTBAR_EXECUTABLE_NAME}"
 cp "${PACKAGE_DIR}/AppBundle/Info.plist" "${STAGE_APP}/Contents/Info.plist"
 chmod +x "${STAGE_APP}/Contents/MacOS/${AGENTBAR_EXECUTABLE_NAME}"
 
+if [[ "${CODESIGN_IDENTITY}" != "none" ]]; then
+  echo "Signing ${AGENTBAR_APP_NAME}..." >&2
+fi
 agentbar_sign_app_bundle "${STAGE_APP}" "${CODESIGN_IDENTITY}"
 agentbar_atomic_replace_app "${STAGE_APP}" "${APP_DIR}"
 

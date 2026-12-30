@@ -59,7 +59,7 @@ The installer checks macOS and Xcode Command Line Tools, builds for your native 
 - `--no-launch-agent` / `--no-start`: bundle-only install or skip starting right away
 - `--verify-only`: run verification checks without building or modifying files
 
-**Conflict-free Hold-Option behavior**: uses purely passive read-only observation and never intercepts shortcuts. `Fn` F-keys always take priority; `⌘`/`⌃`/`⇧`/`Fn` combos, `⌥+key`, `⌥+Click`, `⌥+Scroll`, and quick taps (default delay `220 ms`) never trigger or flash AgentBar, and releasing `Option` hides immediately. Granting Input Monitoring (or Accessibility) enables full global `⌥+key` conflict suppression.
+**Conflict-free Hold-Option behavior**: works out of the box with zero permissions (no Accessibility or Input Monitoring required), uses purely passive read-only observation, and never intercepts shortcuts. `Fn` F-keys always take priority; `⌘`/`⌃`/`⇧`/`Fn` combos, `⌥+key`, `⌥+Click`, `⌥+Scroll`, and quick taps (default delay `220 ms`) never trigger or flash AgentBar, and releasing `Option` hides immediately (granting Input Monitoring is optional for instant event delivery). If macOS hides custom Touch Bars, ensure System Settings → Keyboard → Touch Bar Settings → "Touch Bar shows: App Controls".
 
 Run `./uninstall.sh` to uninstall (auto-detects custom install paths from the LaunchAgent plist and never removes `~/.codex` or session history).
 

@@ -29,6 +29,7 @@ SLEEP_BIN="${AGENTBAR_SLEEP:-/bin/sleep}"
 STAT_BIN="${AGENTBAR_STAT:-stat}"
 ZIP_BIN="${AGENTBAR_ZIP:-/usr/bin/zip}"
 SHASUM_BIN="${AGENTBAR_SHASUM:-/usr/bin/shasum}"
+CLT_DIR="${AGENTBAR_CLT_DIR:-/Library/Developer/CommandLineTools}"
 
 agentbar_has_command() {
   local tool="$1"
@@ -205,11 +206,48 @@ agentbar_normalize_arch() {
   esac
 }
 
+agentbar_build_jobs() {
+  local jobs="${AGENTBAR_BUILD_JOBS:-}"
+  case "${jobs}" in
+    ""|*[!0-9]*|0)
+      jobs=""
+      ;;
+  esac
+  if [[ -n "${jobs}" ]]; then
+    printf '%s\n' "${jobs}"
+    return 0
+  fi
+  if agentbar_has_command "${SYSCTL_BIN}"; then
+    jobs="$("${SYSCTL_BIN}" -n hw.ncpu 2>/dev/null || true)"
+    case "${jobs}" in
+      ""|*[!0-9]*|0)
+        jobs=""
+        ;;
+    esac
+  fi
+  if [[ -n "${jobs}" ]]; then
+    printf '%s\n' "${jobs}"
+  else
+    printf '4\n'
+  fi
+}
+
 agentbar_require_swift_toolchain() {
+  local selected_dev_dir=""
   if agentbar_has_command "${XCODE_SELECT_BIN}"; then
-    if ! "${XCODE_SELECT_BIN}" -p >/dev/null 2>&1; then
+    if ! selected_dev_dir="$("${XCODE_SELECT_BIN}" -p 2>/dev/null)"; then
       echo "Xcode Command Line Tools are not installed or configured." >&2
       echo "Install them with: xcode-select --install" >&2
+      exit 3
+    fi
+    if [[ "${selected_dev_dir}" == "${CLT_DIR}" \
+      && -f "${selected_dev_dir}/usr/include/swift/module.modulemap" \
+      && -f "${selected_dev_dir}/usr/include/swift/bridging.modulemap" ]]; then
+      echo "Detected conflicting Xcode Command Line Tools Swift module maps (stale module.modulemap alongside bridging.modulemap)." >&2
+      echo "This Xcode CLT 16.x upgrade leftover causes: error: redefinition of module 'SwiftBridging'." >&2
+      echo "Fix with:" >&2
+      echo "  sudo rm /Library/Developer/CommandLineTools/usr/include/swift/module.modulemap" >&2
+      echo "  rm -rf \"\${TMPDIR:-/tmp}/codex-touchbar-clang-cache\"" >&2
       exit 3
     fi
   fi

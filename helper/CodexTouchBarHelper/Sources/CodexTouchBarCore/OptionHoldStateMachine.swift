@@ -128,3 +128,129 @@ public struct OptionHoldStateMachine: Equatable, Sendable {
         }
     }
 }
+
+public struct OptionInputSample: Equatable, Sendable {
+    public let uptime: TimeInterval
+    public let modifiers: ModifierKeyMask
+    public let flagsChangedAge: TimeInterval
+    public let keyDownAge: TimeInterval
+    public let pointerEventAge: TimeInterval
+    public let pressedMouseButtons: UInt32
+
+    public init(
+        uptime: TimeInterval,
+        modifiers: ModifierKeyMask,
+        flagsChangedAge: TimeInterval,
+        keyDownAge: TimeInterval,
+        pointerEventAge: TimeInterval,
+        pressedMouseButtons: UInt32
+    ) {
+        self.uptime = uptime
+        self.modifiers = modifiers
+        self.flagsChangedAge = flagsChangedAge
+        self.keyDownAge = keyDownAge
+        self.pointerEventAge = pointerEventAge
+        self.pressedMouseButtons = pressedMouseButtons
+    }
+}
+
+public enum OptionPollDecision: Equatable, Sendable {
+    case noChange
+    case show
+    case hide
+}
+
+public struct OptionHoldPoller: Equatable, Sendable {
+    public private(set) var machine = OptionHoldStateMachine()
+    public private(set) var holdDelay: TimeInterval
+    private var eventOriginAt: TimeInterval?
+    private var holdStartedAt: TimeInterval?
+    private let eventGraceSeconds: TimeInterval = 0.005
+
+    public init(holdDelay: TimeInterval = 0.22) {
+        self.holdDelay = max(0, min(1.0, holdDelay))
+    }
+
+    public var isRevealed: Bool {
+        machine.isRevealed
+    }
+
+    public var isOptionTrackingActive: Bool {
+        machine.state != .idle
+    }
+
+    public mutating func updateHoldDelay(_ delay: TimeInterval) {
+        holdDelay = max(0, min(1.0, delay))
+    }
+
+    public mutating func seedInitialModifiers(_ modifiers: ModifierKeyMask) {
+        eventOriginAt = nil
+        holdStartedAt = nil
+        if modifiers.contains(.option) {
+            _ = machine.flagsChanged(modifiers)
+            _ = machine.interruptedByKeyOrPointer()
+        }
+    }
+
+    public mutating func process(_ sample: OptionInputSample) -> OptionPollDecision {
+        if !sample.modifiers.contains(.option) || !sample.modifiers.isPureOption {
+            eventOriginAt = nil
+            holdStartedAt = nil
+            let effect = machine.flagsChanged(sample.modifiers)
+            return effect == .dismissImmediately ? .hide : .noChange
+        }
+
+        if machine.state == .suppressed {
+            return .noChange
+        }
+
+        if machine.state == .idle {
+            _ = machine.flagsChanged(sample.modifiers)
+            let rawFlagsAge = (sample.flagsChangedAge.isFinite && sample.flagsChangedAge >= 0 && sample.flagsChangedAge < 60)
+                ? sample.flagsChangedAge
+                : 0
+            eventOriginAt = sample.uptime - rawFlagsAge
+            holdStartedAt = sample.uptime - min(rawFlagsAge, 0.12)
+        }
+
+        let origin = eventOriginAt ?? sample.uptime
+        let keyDownAfterOption = sample.keyDownAge.isFinite
+            && sample.keyDownAge >= 0
+            && sample.keyDownAge < 86_400
+            && (sample.uptime - sample.keyDownAge) > origin + eventGraceSeconds
+        let pointerAfterOption = sample.pointerEventAge.isFinite
+            && sample.pointerEventAge >= 0
+            && sample.pointerEventAge < 86_400
+            && (sample.uptime - sample.pointerEventAge) > origin + eventGraceSeconds
+
+        if sample.pressedMouseButtons != 0 || keyDownAfterOption || pointerAfterOption {
+            eventOriginAt = nil
+            holdStartedAt = nil
+            let effect = machine.interruptedByKeyOrPointer()
+            return effect == .dismissImmediately ? .hide : .noChange
+        }
+
+        if machine.state == .pending, sample.uptime - (holdStartedAt ?? sample.uptime) >= holdDelay {
+            if machine.holdTimerFired() {
+                return .show
+            }
+        }
+
+        return .noChange
+    }
+
+    public mutating func interruptedByExternalEvent() -> OptionPollDecision {
+        eventOriginAt = nil
+        holdStartedAt = nil
+        let effect = machine.interruptedByKeyOrPointer()
+        return effect == .dismissImmediately ? .hide : .noChange
+    }
+
+    public mutating func systemInterrupted() -> OptionPollDecision {
+        eventOriginAt = nil
+        holdStartedAt = nil
+        let effect = machine.systemInterrupted()
+        return effect == .dismissImmediately ? .hide : .noChange
+    }
+}
+
